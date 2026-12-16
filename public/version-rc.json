@@ -1,0 +1,7 @@
+{
+  "version": "0.1.0-rc.49",
+  "docker_image": "ghcr.io/gotnoshoeson/station:0.1.0-rc.49",
+  "release_date": "2026-12-16T19:49:53Z",
+  "changelog_url": "https://github.com/gotnoshoeson/station/releases/tag/v0.1.0-rc.49",
+  "min_version": "0.1.0-beta.50"
+}
