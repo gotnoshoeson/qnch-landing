@@ -149,6 +149,22 @@ case "$CHAIN" in
         ;;
 esac
 
+# Release channel, set by the network (docs/RELEASE_CHECKLIST.md, "Release
+# channels"). Testnet nodes follow release candidates: the :rc images, which
+# every tag moves, and the rc version file for update checks. Every other node
+# follows final releases only: :edge and the default version file.
+if [ "$NETWORK" = "testnet" ]; then
+    STATION_CHANNEL="rc"
+    STATION_UPDATE_URL="https://qnch.network/version-rc.json"
+else
+    STATION_CHANNEL="edge"
+    STATION_UPDATE_URL=""
+fi
+# Station node image: single source for the generated compose file, the
+# installer app's bootnode lookup and the "Joining the network" step.
+STATION_IMAGE="ghcr.io/gotnoshoeson/station:${STATION_CHANNEL}"
+ETHRPC_IMAGE="ghcr.io/gotnoshoeson/station:ethrpc-${STATION_CHANNEL}"
+
 # Station's images and the installer app are published for x86_64 only. Stop
 # here, before any download or question, rather than fail at `docker compose up`.
 case "$(uname -m)" in
@@ -168,7 +184,7 @@ esac
 # qnch.network by release.yml, which also fills in STATION_RELEASE_TAG; a copy
 # of this script that was not published (empty tag) does not download it.
 # ----------------------------------------------------------------------------
-STATION_RELEASE_TAG="v0.1.0-rc.48"
+STATION_RELEASE_TAG="v0.1.0"
 STATION_INSTALLER_URL="https://qnch.network/installer"
 
 fetch_tui() {
@@ -201,7 +217,7 @@ if [ "$USE_TUI" = true ] && [ -z "$ANSWERS_FILE" ] && [ "$EUID" -eq 0 ]; then
     fi
     if [ -z "$tui_note" ]; then
         tui_rc=0
-        tui_args=(--preview=false --script "$(readlink -f "${BASH_SOURCE[0]}")" --network "$NETWORK")
+        tui_args=(--preview=false --script "$(readlink -f "${BASH_SOURCE[0]}")" --network "$NETWORK" --image "$STATION_IMAGE")
         [ -n "$CHAIN" ] && tui_args+=(--chain "$CHAIN")
         "$TUI_BINARY" "${tui_args[@]}" || tui_rc=$?
         # 3: the app could not run here. Anything else is the install's own
@@ -602,9 +618,7 @@ install_docker_ubuntu() {
     return 0
 }
 
-# Station node image: single source for both the generated compose file and the
-# bootnode lookup in the "Joining the network" step.
-STATION_IMAGE="ghcr.io/gotnoshoeson/station:edge"
+# STATION_IMAGE and ETHRPC_IMAGE are set with the release channel near the top.
 
 # Docker Compose configuration generation
 generate_docker_compose() {
@@ -702,6 +716,10 @@ services:
       # token it presents. Watchtower is reachable only on station-network.
       - STATION_WATCHTOWER_URL=http://watchtower:8080
       - STATION_WATCHTOWER_TOKEN=${WATCHTOWER_HTTP_API_TOKEN:-}
+      # Update check: the version file this node compares itself against.
+      # Empty means final releases (https://qnch.network/version.json);
+      # testnet nodes follow release candidates (version-rc.json).
+      - STATION_UPDATE_URL=${STATION_UPDATE_URL:-}
       - STATION_BOOTSTRAP_PEERS=${STATION_BOOTSTRAP_PEERS}
       - STATION_ANNOUNCE_ADDRS=${STATION_ANNOUNCE_ADDRS}
       - TZ=${TZ:-UTC}
@@ -827,7 +845,7 @@ WATCHTOWER_EOF
   # picks a chain in the dashboard. So this starts with everything else and
   # waits, rather than needing a second `docker compose up` later.
   eth-rpc:
-    image: ghcr.io/gotnoshoeson/station:ethrpc-edge
+    image: __ETHRPC_IMAGE__
     container_name: station-eth-rpc
     restart: unless-stopped
 
@@ -863,6 +881,8 @@ WATCHTOWER_EOF
         max-size: "10m"
         max-file: "3"
 ETHRPC_EOF
+        # The heredoc above is quoted, so fill in the image reference afterwards.
+        sed -i "s|__ETHRPC_IMAGE__|${ETHRPC_IMAGE}|" docker-compose.yml
         print_success "Added eth-rpc service to docker-compose.yml"
     fi
 
@@ -1763,6 +1783,11 @@ STATION_LOG_LEVEL=info
 # joins (/station, /station/testnet, or /station/local). Does NOT select
 # the chain — see STATION_CHAIN below.
 STATION_NETWORK=$NETWORK
+
+# Update check address (release channel), set by setup-station.sh from the
+# network. Empty: final releases only (https://qnch.network/version.json).
+# Testnet nodes follow release candidates: https://qnch.network/version-rc.json
+STATION_UPDATE_URL=$STATION_UPDATE_URL
 
 # Chain override (optional): polkadot-hub | kusama-hub | paseo | local | local-dummy
 # Set by setup-station.sh --chain. Leave unset (commented out) to pick your
